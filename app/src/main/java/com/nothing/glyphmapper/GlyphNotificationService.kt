@@ -1,14 +1,22 @@
 package com.nothing.glyphmapper
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.Collections
 
 class GlyphNotificationService : NotificationListenerService() {
 
@@ -25,10 +33,29 @@ class GlyphNotificationService : NotificationListenerService() {
     @Volatile
     private var isListenerConnected = false
 
+    private val acknowledgedKeys: MutableSet<String> =
+        Collections.synchronizedSet(mutableSetOf())
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_USER_PRESENT) {
+                GlyphController.turnOff()
+                acknowledgeCurrentNotifications()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         preferences = GlyphPreferences(applicationContext)
         GlyphController.init(applicationContext)
+
+        ContextCompat.registerReceiver(
+            this,
+            unlockReceiver,
+            IntentFilter(Intent.ACTION_USER_PRESENT),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
         serviceScope.launch {
             preferences.settingsFlow.collectLatest { settings ->
@@ -49,29 +76,62 @@ class GlyphNotificationService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         isListenerConnected = false
-        GlyphController.turnOffAndClose()
+        GlyphController.turnOff()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
+        sbn?.key?.let { acknowledgedKeys.remove(it) }
         evaluateActiveNotifications()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
+        sbn?.key?.let { acknowledgedKeys.remove(it) }
         evaluateActiveNotifications()
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(unlockReceiver)
+        } catch (_: Exception) {
+            // Receiver already unregistered
+        }
         serviceScope.cancel()
-        GlyphController.turnOffAndClose()
+        GlyphController.turnOff()
         super.onDestroy()
+    }
+
+    private fun isPhoneLocked(): Boolean {
+        val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
+        val isInteractive = powerManager?.isInteractive == true
+        return isKeyguardLocked || !isInteractive
+    }
+
+    private fun acknowledgeCurrentNotifications() {
+        val active = try {
+            activeNotifications
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to query activeNotifications on unlock", e)
+            null
+        } ?: return
+
+        for (sbn in active) {
+            acknowledgedKeys.add(sbn.key)
+        }
     }
 
     private fun evaluateActiveNotifications() {
         val settings = currentSettings
         if (!settings.masterEnabled) {
-            GlyphController.turnOffAndClose()
+            GlyphController.turnOff()
+            return
+        }
+
+        // Lock-only behavior: ignore notifications when phone is unlocked and active
+        if (!isPhoneLocked()) {
             return
         }
 
@@ -83,31 +143,30 @@ class GlyphNotificationService : NotificationListenerService() {
         }
 
         if (active.isNullOrEmpty() || settings.mappings.isEmpty()) {
-            GlyphController.turnOffAndClose()
+            GlyphController.turnOff()
             return
         }
 
-        var stripA = false
-        var stripB = false
-        var stripC = false
+        val stripModes = mutableMapOf<GlyphStrip, GlyphMode>()
 
         for (sbn in active) {
-            val mappedStrips = settings.mappings[sbn.packageName] ?: continue
-            if (GlyphStrip.STRIP_A in mappedStrips) stripA = true
-            if (GlyphStrip.STRIP_B in mappedStrips) stripB = true
-            if (GlyphStrip.STRIP_C in mappedStrips) stripC = true
-            if (stripA && stripB && stripC) break
+            if (sbn.key in acknowledgedKeys) continue
+            val rule = settings.mappings[sbn.packageName] ?: continue
+            for (strip in rule.strips) {
+                val existing = stripModes[strip]
+                // Prioritize PULSE if two active notifications map to the same strip with different modes
+                if (existing == null || (existing == GlyphMode.SOLID && rule.mode == GlyphMode.PULSE)) {
+                    stripModes[strip] = rule.mode
+                }
+            }
         }
 
-        if (!stripA && !stripB && !stripC) {
-            GlyphController.turnOffAndClose()
+        if (stripModes.isEmpty()) {
+            GlyphController.turnOff()
         } else {
             GlyphController.updateActiveStrips(
                 context = applicationContext,
-                stripA = stripA,
-                stripB = stripB,
-                stripC = stripC,
-                pulse = settings.pulseMode
+                stripModes = stripModes
             )
         }
     }
