@@ -33,14 +33,18 @@ class GlyphNotificationService : NotificationListenerService() {
     @Volatile
     private var isListenerConnected = false
 
+    @Volatile
+    private var lastUnlockTime: Long = 0L
+
     private val acknowledgedKeys: MutableSet<String> =
         Collections.synchronizedSet(mutableSetOf())
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                GlyphController.turnOff()
+                lastUnlockTime = System.currentTimeMillis()
                 acknowledgeCurrentNotifications()
+                GlyphController.turnOff()
             }
         }
     }
@@ -54,14 +58,14 @@ class GlyphNotificationService : NotificationListenerService() {
             this,
             unlockReceiver,
             IntentFilter(Intent.ACTION_USER_PRESENT),
-            ContextCompat.RECEIVER_NOT_EXPORTED
+            ContextCompat.RECEIVER_EXPORTED
         )
 
         serviceScope.launch {
             preferences.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
                 if (isListenerConnected) {
-                    evaluateActiveNotifications()
+                    refreshGlyphs()
                 }
             }
         }
@@ -70,7 +74,7 @@ class GlyphNotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         isListenerConnected = true
-        evaluateActiveNotifications()
+        refreshGlyphs()
     }
 
     override fun onListenerDisconnected() {
@@ -81,14 +85,16 @@ class GlyphNotificationService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
-        sbn?.key?.let { acknowledgedKeys.remove(it) }
-        evaluateActiveNotifications()
+        if (sbn != null && isLockedOrScreenOff() && sbn.postTime > lastUnlockTime) {
+            acknowledgedKeys.remove(sbn.key)
+        }
+        refreshGlyphs()
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         super.onNotificationRemoved(sbn)
         sbn?.key?.let { acknowledgedKeys.remove(it) }
-        evaluateActiveNotifications()
+        refreshGlyphs()
     }
 
     override fun onDestroy() {
@@ -102,7 +108,7 @@ class GlyphNotificationService : NotificationListenerService() {
         super.onDestroy()
     }
 
-    private fun isPhoneLocked(): Boolean {
+    private fun isLockedOrScreenOff(): Boolean {
         val keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val isKeyguardLocked = keyguardManager?.isKeyguardLocked == true
@@ -123,15 +129,10 @@ class GlyphNotificationService : NotificationListenerService() {
         }
     }
 
-    private fun evaluateActiveNotifications() {
+    private fun refreshGlyphs() {
         val settings = currentSettings
-        if (!settings.masterEnabled) {
+        if (!settings.masterEnabled || !isLockedOrScreenOff()) {
             GlyphController.turnOff()
-            return
-        }
-
-        // Lock-only behavior: ignore notifications when phone is unlocked and active
-        if (!isPhoneLocked()) {
             return
         }
 
@@ -166,7 +167,8 @@ class GlyphNotificationService : NotificationListenerService() {
         } else {
             GlyphController.updateActiveStrips(
                 context = applicationContext,
-                stripModes = stripModes
+                stripModes = stripModes,
+                shouldContinue = { isLockedOrScreenOff() && currentSettings.masterEnabled }
             )
         }
     }
