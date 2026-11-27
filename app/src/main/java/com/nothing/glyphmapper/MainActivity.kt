@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -213,13 +214,10 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
         testJob = scope.launch {
             GlyphController.updateActiveStrips(
                 context = context,
-                stripA = strip == GlyphStrip.STRIP_A,
-                stripB = strip == GlyphStrip.STRIP_B,
-                stripC = strip == GlyphStrip.STRIP_C,
-                pulse = settings.pulseMode
+                stripModes = mapOf(strip to GlyphMode.SOLID)
             )
             delay(2000L)
-            GlyphController.turnOffAndClose()
+            GlyphController.turnOff()
             activeTestStrip = null
         }
     }
@@ -282,15 +280,11 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
                 StatusAndControlsCard(
                     hasNotificationAccess = hasNotificationAccess,
                     masterEnabled = settings.masterEnabled,
-                    pulseMode = settings.pulseMode,
                     onGrantAccess = {
                         context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     },
                     onMasterToggle = { enabled ->
                         scope.launch { preferences.setMasterEnabled(enabled) }
-                    },
-                    onPulseToggle = { pulse ->
-                        scope.launch { preferences.setPulseMode(pulse) }
                     }
                 )
             }
@@ -384,13 +378,19 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
                     items = filteredApps,
                     key = { it.packageName }
                 ) { app ->
-                    val assignedStrips = settings.mappings[app.packageName].orEmpty()
+                    val rule = settings.mappings[app.packageName]
                     AppMappingCard(
                         app = app,
-                        assignedStrips = assignedStrips,
+                        assignedStrips = rule?.strips.orEmpty(),
+                        mode = rule?.mode ?: GlyphMode.SOLID,
                         onToggleStrip = { strip ->
                             scope.launch {
                                 preferences.toggleStripForApp(app.packageName, strip)
+                            }
+                        },
+                        onSelectMode = { mode ->
+                            scope.launch {
+                                preferences.setModeForApp(app.packageName, mode)
                             }
                         }
                     )
@@ -661,10 +661,8 @@ private fun Phone3aGlyphVisualizerCard(
 private fun StatusAndControlsCard(
     hasNotificationAccess: Boolean,
     masterEnabled: Boolean,
-    pulseMode: Boolean,
     onGrantAccess: () -> Unit,
-    onMasterToggle: (Boolean) -> Unit,
-    onPulseToggle: (Boolean) -> Unit
+    onMasterToggle: (Boolean) -> Unit
 ) {
     OutlinedCard(
         shape = RoundedCornerShape(24.dp),
@@ -716,7 +714,7 @@ private fun StatusAndControlsCard(
                         )
                         Text(
                             text = if (hasNotificationAccess) {
-                                "Monitoring unread notifications"
+                                "Lock-only mode: lights when screen is locked"
                             } else {
                                 "Enable access to trigger Glyph strips"
                             },
@@ -776,43 +774,6 @@ private fun StatusAndControlsCard(
                     )
                 )
             }
-
-            DottedDivider()
-
-            // Pulse vs Solid Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (pulseMode) "Breathing Pulse" else "Solid Glow",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = NothingWhite
-                    )
-                    Text(
-                        text = if (pulseMode) {
-                            "Gently animates active Glyph strips"
-                        } else {
-                            "Steady illumination while unread"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = NothingMuted
-                    )
-                }
-                Switch(
-                    checked = pulseMode,
-                    onCheckedChange = onPulseToggle,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = NothingWhite,
-                        checkedTrackColor = NothingRed,
-                        uncheckedThumbColor = NothingMuted,
-                        uncheckedTrackColor = NothingCardElevated,
-                        uncheckedBorderColor = NothingHairline
-                    )
-                )
-            }
         }
     }
 }
@@ -838,7 +799,9 @@ private fun DottedDivider(modifier: Modifier = Modifier) {
 private fun AppMappingCard(
     app: InstalledApp,
     assignedStrips: Set<GlyphStrip>,
-    onToggleStrip: (GlyphStrip) -> Unit
+    mode: GlyphMode,
+    onToggleStrip: (GlyphStrip) -> Unit,
+    onSelectMode: (GlyphMode) -> Unit
 ) {
     val isMapped = assignedStrips.isNotEmpty()
     OutlinedCard(
@@ -852,84 +815,136 @@ private fun AppMappingCard(
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            if (app.icon != null) {
-                Image(
-                    bitmap = app.icon,
-                    contentDescription = app.label,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(NothingCardElevated),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = app.label.take(1).uppercase(),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = NothingWhite
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (app.icon != null) {
+                    Image(
+                        bitmap = app.icon,
+                        contentDescription = app.label,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(NothingCardElevated),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = app.label.take(1).uppercase(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = NothingWhite
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = app.label,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = NothingWhite,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NothingMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GlyphStrip.entries.forEach { strip ->
+                        val selected = strip in assignedStrips
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onToggleStrip(strip) },
+                            label = {
+                                Text(
+                                    text = strip.label,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            },
+                            shape = CircleShape,
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = NothingCard,
+                                labelColor = NothingMuted,
+                                selectedContainerColor = NothingRed,
+                                selectedLabelColor = NothingWhite
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = selected,
+                                borderColor = NothingHairline,
+                                selectedBorderColor = NothingRed
+                            ),
+                            modifier = Modifier.height(34.dp)
+                        )
+                    }
                 }
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = app.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = NothingWhite,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = NothingMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GlyphStrip.entries.forEach { strip ->
-                    val selected = strip in assignedStrips
-                    FilterChip(
-                        selected = selected,
-                        onClick = { onToggleStrip(strip) },
-                        label = {
-                            Text(
-                                text = strip.label,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                        },
-                        shape = CircleShape,
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = NothingCard,
-                            labelColor = NothingMuted,
-                            selectedContainerColor = NothingRed,
-                            selectedLabelColor = NothingWhite
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = NothingHairline,
-                            selectedBorderColor = NothingRed
-                        ),
-                        modifier = Modifier.height(34.dp)
-                    )
+            AnimatedVisibility(visible = isMapped) {
+                Column {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    DottedDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "LIGHTING STYLE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NothingMuted
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GlyphMode.entries.forEach { entry ->
+                                val selected = mode == entry
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectMode(entry) },
+                                    label = {
+                                        Text(
+                                            text = entry.label,
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    shape = CircleShape,
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = NothingCard,
+                                        labelColor = NothingMuted,
+                                        selectedContainerColor = NothingRed,
+                                        selectedLabelColor = NothingWhite
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = NothingHairline,
+                                        selectedBorderColor = NothingRed
+                                    ),
+                                    modifier = Modifier.height(30.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
