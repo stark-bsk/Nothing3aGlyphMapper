@@ -17,10 +17,19 @@ enum class GlyphStrip(val label: String) {
     STRIP_C("C")
 }
 
+enum class GlyphMode(val label: String) {
+    SOLID("SOLID"),
+    PULSE("PULSE")
+}
+
+data class AppGlyphRule(
+    val strips: Set<GlyphStrip> = emptySet(),
+    val mode: GlyphMode = GlyphMode.SOLID
+)
+
 data class GlyphSettings(
     val masterEnabled: Boolean = true,
-    val pulseMode: Boolean = false,
-    val mappings: Map<String, Set<GlyphStrip>> = emptyMap()
+    val mappings: Map<String, AppGlyphRule> = emptyMap()
 )
 
 private val Context.glyphDataStore by preferencesDataStore(name = "glyph_mapper_prefs")
@@ -29,17 +38,14 @@ class GlyphPreferences(private val context: Context) {
 
     private object Keys {
         val MASTER_ENABLED = booleanPreferencesKey("master_enabled")
-        val PULSE_MODE = booleanPreferencesKey("pulse_mode")
         val APP_MAPPINGS_JSON = stringPreferencesKey("app_mappings_json")
     }
 
     val settingsFlow: Flow<GlyphSettings> = context.glyphDataStore.data.map { prefs ->
         val masterEnabled = prefs[Keys.MASTER_ENABLED] ?: true
-        val pulseMode = prefs[Keys.PULSE_MODE] ?: false
         val mappingsJson = prefs[Keys.APP_MAPPINGS_JSON] ?: "{}"
         GlyphSettings(
             masterEnabled = masterEnabled,
-            pulseMode = pulseMode,
             mappings = parseMappings(mappingsJson)
         )
     }
@@ -52,45 +58,61 @@ class GlyphPreferences(private val context: Context) {
         }
     }
 
-    suspend fun setPulseMode(pulse: Boolean) {
-        context.glyphDataStore.edit { prefs ->
-            prefs[Keys.PULSE_MODE] = pulse
-        }
-    }
-
     suspend fun toggleStripForApp(packageName: String, strip: GlyphStrip) {
         context.glyphDataStore.edit { prefs ->
             val current = parseMappings(prefs[Keys.APP_MAPPINGS_JSON] ?: "{}").toMutableMap()
-            val strips = current[packageName]?.toMutableSet() ?: mutableSetOf()
-            if (strips.contains(strip)) {
-                strips.remove(strip)
+            val existingRule = current[packageName] ?: AppGlyphRule()
+            val updatedStrips = existingRule.strips.toMutableSet()
+            if (updatedStrips.contains(strip)) {
+                updatedStrips.remove(strip)
             } else {
-                strips.add(strip)
+                updatedStrips.add(strip)
             }
-            if (strips.isEmpty()) {
+            if (updatedStrips.isEmpty()) {
                 current.remove(packageName)
             } else {
-                current[packageName] = strips
+                current[packageName] = existingRule.copy(strips = updatedStrips)
             }
             prefs[Keys.APP_MAPPINGS_JSON] = serializeMappings(current)
         }
     }
 
-    private fun parseMappings(json: String): Map<String, Set<GlyphStrip>> {
-        val result = mutableMapOf<String, Set<GlyphStrip>>()
+    suspend fun setModeForApp(packageName: String, mode: GlyphMode) {
+        context.glyphDataStore.edit { prefs ->
+            val current = parseMappings(prefs[Keys.APP_MAPPINGS_JSON] ?: "{}").toMutableMap()
+            val existingRule = current[packageName] ?: return@edit
+            if (existingRule.strips.isEmpty()) return@edit
+            current[packageName] = existingRule.copy(mode = mode)
+            prefs[Keys.APP_MAPPINGS_JSON] = serializeMappings(current)
+        }
+    }
+
+    private fun parseMappings(json: String): Map<String, AppGlyphRule> {
+        val result = mutableMapOf<String, AppGlyphRule>()
         try {
             val obj = JSONObject(json)
             val keys = obj.keys()
             while (keys.hasNext()) {
                 val pkg = keys.next()
-                val arr = obj.optJSONArray(pkg) ?: continue
-                val strips = mutableSetOf<GlyphStrip>()
-                for (i in 0 until arr.length()) {
-                    val name = arr.optString(i)
-                    runCatching { GlyphStrip.valueOf(name) }.getOrNull()?.let { strips.add(it) }
+                // Support both new object format {"strips": [...], "mode": "SOLID"}
+                // and legacy array format ["STRIP_A", ...]
+                val legacyArr = obj.optJSONArray(pkg)
+                if (legacyArr != null) {
+                    val strips = parseStripArray(legacyArr)
+                    if (strips.isNotEmpty()) {
+                        result[pkg] = AppGlyphRule(strips = strips, mode = GlyphMode.SOLID)
+                    }
+                    continue
                 }
+
+                val ruleObj = obj.optJSONObject(pkg) ?: continue
+                val stripsArr = ruleObj.optJSONArray("strips") ?: continue
+                val strips = parseStripArray(stripsArr)
                 if (strips.isNotEmpty()) {
-                    result[pkg] = strips
+                    val modeName = ruleObj.optString("mode", GlyphMode.SOLID.name)
+                    val mode = runCatching { GlyphMode.valueOf(modeName) }
+                        .getOrDefault(GlyphMode.SOLID)
+                    result[pkg] = AppGlyphRule(strips = strips, mode = mode)
                 }
             }
         } catch (_: Exception) {
@@ -99,13 +121,26 @@ class GlyphPreferences(private val context: Context) {
         return result
     }
 
-    private fun serializeMappings(mappings: Map<String, Set<GlyphStrip>>): String {
+    private fun parseStripArray(arr: JSONArray): Set<GlyphStrip> {
+        val strips = mutableSetOf<GlyphStrip>()
+        for (i in 0 until arr.length()) {
+            val name = arr.optString(i)
+            runCatching { GlyphStrip.valueOf(name) }.getOrNull()?.let { strips.add(it) }
+        }
+        return strips
+    }
+
+    private fun serializeMappings(mappings: Map<String, AppGlyphRule>): String {
         val obj = JSONObject()
-        for ((pkg, strips) in mappings) {
-            if (strips.isNotEmpty()) {
+        for ((pkg, rule) in mappings) {
+            if (rule.strips.isNotEmpty()) {
                 val arr = JSONArray()
-                strips.forEach { arr.put(it.name) }
-                obj.put(pkg, arr)
+                rule.strips.forEach { arr.put(it.name) }
+                val ruleObj = JSONObject().apply {
+                    put("strips", arr)
+                    put("mode", rule.mode.name)
+                }
+                obj.put(pkg, ruleObj)
             }
         }
         return obj.toString()
