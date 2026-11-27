@@ -32,8 +32,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -42,14 +44,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -59,12 +59,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -99,10 +97,8 @@ import com.nothing.glyphmapper.ui.theme.NothingBlack
 import com.nothing.glyphmapper.ui.theme.NothingCard
 import com.nothing.glyphmapper.ui.theme.NothingCardElevated
 import com.nothing.glyphmapper.ui.theme.NothingGlyphMapperTheme
-import com.nothing.glyphmapper.ui.theme.NothingGreen
 import com.nothing.glyphmapper.ui.theme.NothingHairline
 import com.nothing.glyphmapper.ui.theme.NothingMuted
-import com.nothing.glyphmapper.ui.theme.NothingRed
 import com.nothing.glyphmapper.ui.theme.NothingWhite
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -149,7 +145,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GlyphMapperScreen(preferences: GlyphPreferences) {
     val context = LocalContext.current
@@ -222,49 +218,20 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
         }
     }
 
-    Scaffold(
-        containerColor = NothingBlack,
-        topBar = {
-            CenterAlignedTopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (settings.masterEnabled && hasNotificationAccess) {
-                                        NothingRed
-                                    } else {
-                                        NothingMuted
-                                    }
-                                )
-                        )
-                        Text(
-                            text = "GLYPH MAPPER // 3A",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = NothingWhite
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = NothingBlack,
-                    titleContentColor = NothingWhite
-                )
-            )
-        }
-    ) { innerPadding ->
+    val accentColor = MaterialTheme.colorScheme.primary
+
+    Surface(
+        color = NothingBlack,
+        modifier = Modifier.fillMaxSize()
+    ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .background(NothingBlack)
-                .padding(innerPadding)
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp)
+            contentPadding = PaddingValues(top = 12.dp, bottom = 24.dp)
         ) {
             // 1. Interactive Phone (3a) Rear Glyph Visualizer Card
             item(key = "visualizer_card") {
@@ -311,7 +278,7 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
                             Text(
                                 text = "${settings.mappings.size} ACTIVE",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (settings.mappings.isNotEmpty()) NothingRed else NothingMuted
+                                color = if (settings.mappings.isNotEmpty()) accentColor else NothingMuted
                             )
                         }
 
@@ -349,11 +316,11 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedContainerColor = NothingCard,
                                 unfocusedContainerColor = NothingCard,
-                                focusedBorderColor = NothingRed,
+                                focusedBorderColor = accentColor,
                                 unfocusedBorderColor = NothingHairline,
                                 focusedTextColor = NothingWhite,
                                 unfocusedTextColor = NothingWhite,
-                                cursorColor = NothingRed
+                                cursorColor = accentColor
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -370,7 +337,7 @@ fun GlyphMapperScreen(preferences: GlyphPreferences) {
                             .padding(vertical = 48.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator(color = NothingRed)
+                        CircularProgressIndicator(color = accentColor)
                     }
                 }
             } else {
@@ -406,6 +373,9 @@ private fun Phone3aGlyphVisualizerCard(
     isDevice3a: Boolean,
     onTestStrip: (GlyphStrip) -> Unit
 ) {
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
+
     val stripAGlow by animateColorAsState(
         targetValue = if (activeStrip == GlyphStrip.STRIP_A) NothingWhite else Color(0xFF333336),
         animationSpec = tween(durationMillis = 180),
@@ -452,7 +422,7 @@ private fun Phone3aGlyphVisualizerCard(
                     Text(
                         text = if (isDevice3a) "24111 // LIVE" else "MODEL 24111",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isDevice3a) NothingRed else NothingMuted,
+                        color = if (isDevice3a) accentColor else NothingMuted,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -470,11 +440,11 @@ private fun Phone3aGlyphVisualizerCard(
                         .size(width = 148.dp, height = 168.dp)
                         .pointerInput(Unit) {
                             detectTapGestures { offset ->
-                                val midX = size.width / 2f
-                                val midY = size.height / 2f
+                                val midX = size.width * 0.5f
+                                val ringCenterY = size.height * 0.42f
                                 when {
                                     offset.x < midX -> onTestStrip(GlyphStrip.STRIP_C)
-                                    offset.y < midY -> onTestStrip(GlyphStrip.STRIP_A)
+                                    offset.y < ringCenterY -> onTestStrip(GlyphStrip.STRIP_A)
                                     else -> onTestStrip(GlyphStrip.STRIP_B)
                                 }
                             }
@@ -550,12 +520,12 @@ private fun Phone3aGlyphVisualizerCard(
                     val coreWidth = 4.5.dp.toPx()
                     val glowWidth = 10.dp.toPx()
 
-                    // Strip C: Left curved arc (indices 0..19)
+                    // Strip C (C_1..C_20, 20 LEDs): Largest arc on left / top-left side
                     if (activeStrip == GlyphStrip.STRIP_C) {
                         drawArc(
-                            color = NothingRed.copy(alpha = 0.45f),
-                            startAngle = 128f,
-                            sweepAngle = 104f,
+                            color = accentColor.copy(alpha = 0.45f),
+                            startAngle = 125f,
+                            sweepAngle = 125f,
                             useCenter = false,
                             topLeft = arcTopLeft,
                             size = arcSize,
@@ -564,20 +534,20 @@ private fun Phone3aGlyphVisualizerCard(
                     }
                     drawArc(
                         color = stripCGlow,
-                        startAngle = 128f,
-                        sweepAngle = 104f,
+                        startAngle = 125f,
+                        sweepAngle = 125f,
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
                         style = Stroke(width = coreWidth, cap = StrokeCap.Round)
                     )
 
-                    // Strip A: Top-Right arc (indices 20..30)
+                    // Strip A (A_1..A_11, 11 LEDs): Medium arc on top-right side
                     if (activeStrip == GlyphStrip.STRIP_A) {
                         drawArc(
-                            color = NothingRed.copy(alpha = 0.45f),
-                            startAngle = -52f,
-                            sweepAngle = 46f,
+                            color = accentColor.copy(alpha = 0.45f),
+                            startAngle = -68f,
+                            sweepAngle = 56f,
                             useCenter = false,
                             topLeft = arcTopLeft,
                             size = arcSize,
@@ -586,20 +556,20 @@ private fun Phone3aGlyphVisualizerCard(
                     }
                     drawArc(
                         color = stripAGlow,
-                        startAngle = -52f,
-                        sweepAngle = 46f,
+                        startAngle = -68f,
+                        sweepAngle = 56f,
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
                         style = Stroke(width = coreWidth, cap = StrokeCap.Round)
                     )
 
-                    // Strip B: Bottom-Right short arc (indices 31..35)
+                    // Strip B (B_1..B_5, 5 LEDs): Smallest arc on bottom-right side
                     if (activeStrip == GlyphStrip.STRIP_B) {
                         drawArc(
-                            color = NothingRed.copy(alpha = 0.45f),
-                            startAngle = 14f,
-                            sweepAngle = 34f,
+                            color = accentColor.copy(alpha = 0.45f),
+                            startAngle = 16f,
+                            sweepAngle = 32f,
                             useCenter = false,
                             topLeft = arcTopLeft,
                             size = arcSize,
@@ -608,17 +578,17 @@ private fun Phone3aGlyphVisualizerCard(
                     }
                     drawArc(
                         color = stripBGlow,
-                        startAngle = 14f,
-                        sweepAngle = 34f,
+                        startAngle = 16f,
+                        sweepAngle = 32f,
                         useCenter = false,
                         topLeft = arcTopLeft,
                         size = arcSize,
                         style = Stroke(width = coreWidth, cap = StrokeCap.Round)
                     )
 
-                    // Bottom Nothing-style red accent dot
+                    // Bottom accent dot
                     drawCircle(
-                        color = NothingRed,
+                        color = accentColor,
                         radius = 2.5.dp.toPx(),
                         center = Offset(w * 0.5f, h * 0.87f)
                     )
@@ -638,11 +608,11 @@ private fun Phone3aGlyphVisualizerCard(
                         shape = CircleShape,
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (isTesting) NothingRed else NothingHairline
+                            color = if (isTesting) accentColor else NothingHairline
                         ),
                         colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isTesting) NothingRed else NothingCardElevated,
-                            contentColor = NothingWhite
+                            containerColor = if (isTesting) accentColor else NothingCardElevated,
+                            contentColor = if (isTesting) onAccentColor else NothingWhite
                         ),
                         contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp)
                     ) {
@@ -664,6 +634,9 @@ private fun StatusAndControlsCard(
     onGrantAccess: () -> Unit,
     onMasterToggle: (Boolean) -> Unit
 ) {
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
+
     OutlinedCard(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.outlinedCardColors(containerColor = NothingCard),
@@ -696,10 +669,10 @@ private fun StatusAndControlsCard(
                         imageVector = if (hasNotificationAccess) {
                             Icons.Default.CheckCircle
                         } else {
-                            Icons.Default.NotificationsOff
+                            Icons.Default.Warning
                         },
                         contentDescription = null,
-                        tint = if (hasNotificationAccess) NothingGreen else NothingRed,
+                        tint = if (hasNotificationAccess) accentColor else NothingMuted,
                         modifier = Modifier.size(20.dp)
                     )
                     Column {
@@ -729,8 +702,8 @@ private fun StatusAndControlsCard(
                         onClick = onGrantAccess,
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = NothingRed,
-                            contentColor = NothingWhite
+                            containerColor = accentColor,
+                            contentColor = onAccentColor
                         ),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     ) {
@@ -766,8 +739,8 @@ private fun StatusAndControlsCard(
                     checked = masterEnabled,
                     onCheckedChange = onMasterToggle,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = NothingWhite,
-                        checkedTrackColor = NothingRed,
+                        checkedThumbColor = onAccentColor,
+                        checkedTrackColor = accentColor,
                         uncheckedThumbColor = NothingMuted,
                         uncheckedTrackColor = NothingCardElevated,
                         uncheckedBorderColor = NothingHairline
@@ -803,7 +776,10 @@ private fun AppMappingCard(
     onToggleStrip: (GlyphStrip) -> Unit,
     onSelectMode: (GlyphMode) -> Unit
 ) {
+    val accentColor = MaterialTheme.colorScheme.primary
+    val onAccentColor = MaterialTheme.colorScheme.onPrimary
     val isMapped = assignedStrips.isNotEmpty()
+
     OutlinedCard(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.outlinedCardColors(
@@ -811,7 +787,7 @@ private fun AppMappingCard(
         ),
         border = BorderStroke(
             width = 1.dp,
-            color = if (isMapped) NothingRed.copy(alpha = 0.55f) else NothingHairline
+            color = if (isMapped) accentColor.copy(alpha = 0.55f) else NothingHairline
         ),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -885,14 +861,14 @@ private fun AppMappingCard(
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = NothingCard,
                                 labelColor = NothingMuted,
-                                selectedContainerColor = NothingRed,
-                                selectedLabelColor = NothingWhite
+                                selectedContainerColor = accentColor,
+                                selectedLabelColor = onAccentColor
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = selected,
                                 borderColor = NothingHairline,
-                                selectedBorderColor = NothingRed
+                                selectedBorderColor = accentColor
                             ),
                             modifier = Modifier.height(34.dp)
                         )
@@ -931,14 +907,14 @@ private fun AppMappingCard(
                                     colors = FilterChipDefaults.filterChipColors(
                                         containerColor = NothingCard,
                                         labelColor = NothingMuted,
-                                        selectedContainerColor = NothingRed,
-                                        selectedLabelColor = NothingWhite
+                                        selectedContainerColor = accentColor,
+                                        selectedLabelColor = onAccentColor
                                     ),
                                     border = FilterChipDefaults.filterChipBorder(
                                         enabled = true,
                                         selected = selected,
                                         borderColor = NothingHairline,
-                                        selectedBorderColor = NothingRed
+                                        selectedBorderColor = accentColor
                                     ),
                                     modifier = Modifier.height(30.dp)
                                 )
