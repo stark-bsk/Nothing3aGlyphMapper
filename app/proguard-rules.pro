@@ -1,0 +1,3 @@
+-keep class com.nothing.ketchum.** { *; }
+-dontwarn com.nothing.ketchum.**
+-keep class com.nothing.glyphmapper.GlyphNotificationService { *; }
