@@ -75,6 +75,11 @@ object GlyphController {
         Glyph.Code_24111.C_20
     )
 
+    private data class PendingRequest(
+        val stripModes: Map<GlyphStrip, GlyphMode>,
+        val shouldContinue: () -> Boolean
+    )
+
     private val lock = Any()
     private val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -91,7 +96,7 @@ object GlyphController {
     private var isSessionOpen = false
 
     @Volatile
-    private var pendingStripModes: Map<GlyphStrip, GlyphMode>? = null
+    private var pendingRequest: PendingRequest? = null
 
     @Volatile
     private var pulseJob: Job? = null
@@ -112,10 +117,12 @@ object GlyphController {
                     Log.e(TAG, "Failed to register GlyphManager for DEVICE_24111", e)
                 }
 
-                val pending = pendingStripModes
+                val pending = pendingRequest
                 if (pending != null) {
-                    pendingStripModes = null
-                    applyStripModesLocked(pending)
+                    pendingRequest = null
+                    if (pending.shouldContinue()) {
+                        applyStripModesLocked(pending.stripModes, pending.shouldContinue)
+                    }
                 }
             }
         }
@@ -160,16 +167,18 @@ object GlyphController {
 
     /**
      * Updates the Phone (3a) Glyph strips according to [stripModes].
-     * - If empty, turns off all strips and closes the session.
+     * - If empty or [shouldContinue] returns false, turns off all strips.
      * - If all active strips are SOLID, illuminates them statically with zero background loop.
      * - If any active strip is PULSE, runs a cancellable coroutine loop that smoothly pulses
-     *   PULSE strips on a sine wave while holding SOLID strips at constant brightness.
+     *   PULSE strips on a sine wave while holding SOLID strips at constant brightness,
+     *   checking [shouldContinue] on every tick.
      */
     fun updateActiveStrips(
         context: Context,
-        stripModes: Map<GlyphStrip, GlyphMode>
+        stripModes: Map<GlyphStrip, GlyphMode>,
+        shouldContinue: () -> Boolean = { true }
     ) {
-        if (stripModes.isEmpty()) {
+        if (stripModes.isEmpty() || !shouldContinue()) {
             turnOff()
             return
         }
@@ -177,23 +186,31 @@ object GlyphController {
         val snapshot = stripModes.toMap()
         synchronized(lock) {
             if (!isInitialized || glyphManager == null) {
-                pendingStripModes = snapshot
+                pendingRequest = PendingRequest(snapshot, shouldContinue)
                 init(context)
                 return
             }
 
             if (!isServiceConnected) {
-                pendingStripModes = snapshot
+                pendingRequest = PendingRequest(snapshot, shouldContinue)
                 return
             }
 
-            applyStripModesLocked(snapshot)
+            applyStripModesLocked(snapshot, shouldContinue)
         }
     }
 
-    private fun applyStripModesLocked(stripModes: Map<GlyphStrip, GlyphMode>) {
+    private fun applyStripModesLocked(
+        stripModes: Map<GlyphStrip, GlyphMode>,
+        shouldContinue: () -> Boolean
+    ) {
         pulseJob?.cancel()
         pulseJob = null
+
+        if (!shouldContinue()) {
+            turnOffLedsLocked()
+            return
+        }
 
         val hasPulse = stripModes.values.any { it == GlyphMode.PULSE }
         if (!hasPulse) {
@@ -203,7 +220,7 @@ object GlyphController {
 
         pulseJob = controllerScope.launch {
             var phase = 0.0
-            while (isActive) {
+            while (isActive && shouldContinue()) {
                 val normalized = (sin(phase) + 1.0) / 2.0
                 val pulseBrightness = (
                     MIN_PULSE_BRIGHTNESS +
@@ -211,7 +228,7 @@ object GlyphController {
                     ).toInt().coerceIn(MIN_PULSE_BRIGHTNESS, MAX_BRIGHTNESS)
 
                 synchronized(lock) {
-                    if (!isServiceConnected) return@synchronized
+                    if (!isServiceConnected || !isActive || !shouldContinue()) return@synchronized
                     renderFrameLocked(stripModes, pulseBrightness = pulseBrightness)
                 }
 
@@ -220,6 +237,13 @@ object GlyphController {
                     phase -= 2.0 * PI
                 }
                 delay(PULSE_FRAME_INTERVAL_MS)
+            }
+
+            // Failsafe: if loop exited because shouldContinue() became false, turn LEDs off immediately
+            if (isActive && !shouldContinue()) {
+                synchronized(lock) {
+                    turnOffLedsLocked()
+                }
             }
         }
     }
@@ -254,28 +278,33 @@ object GlyphController {
         }
     }
 
+    private fun turnOffLedsLocked() {
+        val gm = glyphManager ?: return
+        try {
+            if (isServiceConnected && isSessionOpen) {
+                gm.turnOff()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error turning off Glyph LEDs", e)
+        }
+    }
+
     private fun channelsForStrip(strip: GlyphStrip): IntArray = when (strip) {
         GlyphStrip.STRIP_A -> STRIP_A_CHANNELS
         GlyphStrip.STRIP_B -> STRIP_B_CHANNELS
         GlyphStrip.STRIP_C -> STRIP_C_CHANNELS
     }
 
+    /**
+     * Cancels any active pulse coroutine first and turns off all LEDs without closing
+     * or uninitializing the SDK session so subsequent notifications light up immediately.
+     */
     fun turnOff() {
         pulseJob?.cancel()
         pulseJob = null
         synchronized(lock) {
-            pendingStripModes = null
-            val gm = glyphManager ?: return
-            try {
-                if (isServiceConnected && isSessionOpen) {
-                    gm.turnOff()
-                    gm.closeSession()
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error turning off / closing Glyph session", e)
-            } finally {
-                isSessionOpen = false
-            }
+            pendingRequest = null
+            turnOffLedsLocked()
         }
     }
 
@@ -285,12 +314,16 @@ object GlyphController {
         turnOff()
         synchronized(lock) {
             try {
+                if (isServiceConnected && isSessionOpen) {
+                    glyphManager?.closeSession()
+                }
                 if (isInitialized) {
                     glyphManager?.unInit()
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error uninitializing GlyphManager", e)
             } finally {
+                isSessionOpen = false
                 isInitialized = false
                 isServiceConnected = false
                 glyphManager = null
